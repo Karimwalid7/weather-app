@@ -1,0 +1,85 @@
+services: 
+  db:
+    image: mysql
+    container_name: mysql-db 
+    restart: always
+    environment:
+      - MYSQL_DATABASE=weatherapp
+      - MYSQL_USER=authuser
+      - MYSQL_ROOT_PASSWORD_FILE=/run/secrets/db_root_password
+      - MYSQL_PASSWORD_FILE=/run/secrets/db_user_password
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p$$MYSQL_ROOT_PASSWORD"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    volumes:
+      - mysql_data:/var/lib/mysql 
+    secrets:
+      - db_root_password
+      - db_user_password
+
+  auth:
+    build:
+      context: ./auth  
+      dockerfile: Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy 
+    environment: 
+      - DB_HOST=db
+      - MYSQL_DATABASE=weatherapp
+      - MYSQL_USER=authuser
+      - MYSQL_PASSWORD_FILE=/run/secrets/db_user_password
+      - SECRET_KEY_FILE=/run/secrets/jwt_secret
+    ports:
+      - "8060:8060"
+    secrets:
+      - db_user_password
+      - jwt_secret
+
+  weather:
+    build:
+      context: ./weather
+      dockerfile: Dockerfile
+    ports: 
+      - "4000:4000"
+    environment:
+      - API_KEY_FILE=/run/secrets/API_KEY
+    secrets:
+      - API_KEY
+
+  ui:
+    build:
+      context: ./UI
+      dockerfile: Dockerfile
+    ports:
+      - "3030:3030"
+    environment:
+      - SECRET_KEY_FILE=/run/secrets/jwt_secret
+      - AUTH_HOST=auth
+      - AUTH_PORT=8060
+      - WEATHER_HOST=weather
+      - WEATHER_PORT=4000
+    depends_on:
+      - weather
+      - auth
+    secrets:
+      - jwt_secret
+       
+volumes:
+  mysql_data:
+
+secrets:
+  db_root_password:
+    file: ./docker-secrets/db_root_password.txt
+
+  db_user_password:
+    file: ./docker-secrets/db_user_password.txt
+
+  jwt_secret:
+    file: ./docker-secrets/jwt_secret.txt
+    
+  API_KEY:
+    file: ./docker-secrets/API_KEY.txt

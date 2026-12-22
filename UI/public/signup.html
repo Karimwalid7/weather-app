@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Weather app signup</title>
+    <link rel="icon" type="image/svg+xml" href="/logo.svg">
+    <link rel="apple-touch-icon" href="/logo.svg">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta name="msapplication-TileColor" content="#da532c">
+    <meta name="theme-color" content="#0b1026">
+    <link rel="stylesheet" href="/styles.css">
+
+    <!-- jQuery only - kept so signup.js behaves exactly as before -->
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js" integrity="sha256-/xUj+3OJU5yExlq6GSYGSHk7tPXikynS7ogEvDej/m4=" crossorigin="anonymous"></script>
+</head>
+
+<body data-cond="clear-night">
+
+    <!-- Night sky atmosphere - pure CSS, mirrors the dashboard design -->
+    <div class="fx" aria-hidden="true">
+        <div class="stars"></div>
+        <div class="moon"></div>
+    </div>
+
+    <main class="auth-wrap">
+        <form class="auth-card glass rise-in" method="post" action="/signup">
+
+            <div class="brand-badge"><img src="/logo.svg" alt="Vanilla Weather logo"></div>
+
+            <h1 class="auth-title">Create your account</h1>
+            <p class="auth-sub">Pick a name and password, then step under the night sky.</p>
+
+            <div class="field">
+                <svg class="f-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7.5" r="4"/><path d="M5 20a7 5 0 0 1 14 0"/></svg>
+                <input type="username" id="username" name="username" placeholder="User Name" aria-label="User Name" required autofocus>
+            </div>
+
+            <div class="field">
+                <svg class="f-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+                <input type="password" id="password" name="password" placeholder="Password" aria-label="Password" required>
+            </div>
+
+            <div class="field">
+                <svg class="f-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c7 0 9 2.2 9 2.2s-.2 13.6-9 15.8C4.2 18.8 4 5.2 4 5.2S6 3 12 3z"/><path d="M8.7 12.4l2.4 2.4 4-4.4"/></svg>
+                <input type="password" id="confirm_password" name="confirm_password" placeholder="Repeat Password" aria-label="Repeat Password" required>
+            </div>
+
+            <button class="btn-grad" id="login" type="submit">Sign up</button>
+
+            <!-- shown by signup.js on ?error=userexists -->
+            <div class="notice is-error" id="signupresult" hidden role="alert"></div>
+
+            <p class="auth-links">Already have an account? <a href="/login">Sign in</a></p>
+        </form>
+    </main>
+
+    <footer class="foot rise-in" style="animation-delay:.2s">Vanilla Weather &middot; Sample Pologyst application</footer>
+
+    <script type="application/javascript" src="/signup.js"></script>
+</body>
+
+</html>

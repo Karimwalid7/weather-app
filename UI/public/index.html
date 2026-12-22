@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Vanilla Weather - Forecast Dashboard</title>
+    <link rel="icon" type="image/svg+xml" href="/logo.svg">
+    <link rel="apple-touch-icon" href="/logo.svg">
+    <link rel="manifest" href="/site.webmanifest">
+    <meta name="msapplication-TileColor" content="#da532c">
+    <meta name="theme-color" content="#0b1026">
+    <link rel="stylesheet" href="/styles.css">
+</head>
+
+<body data-cond="clear-day">
+    <div class="sky-cloud" aria-hidden="true"></div>
+
+    <header class="topbar glass rise-in">
+        <a class="brand" href="/" title="Vanilla Weather">
+            <span class="brand-mark"><img src="/logo.svg" alt="Vanilla Weather logo"></span>
+            <span class="brand-name">Vanilla<span class="grad-text">Weather</span></span>
+        </a>
+
+        <form id="searchForm" class="search-pill" autocomplete="off">
+            <input type="text" id="city" name="city" placeholder="Search for a city..." autofocus>
+            <button type="submit" class="search-btn" aria-label="Search weather">
+                <svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="7"/><path d="M16 16l4.5 4.5"/></svg>
+            </button>
+        </form>
+
+        <div class="topbar-side">
+            <button type="button" id="unitToggle" class="mini-chip" aria-label="Toggle temperature unit">&#176;C</button>
+            <a href="/logout" class="mini-chip logout">Log out</a>
+        </div>
+    </header>
+
+    <main class="wrap">
+        <!-- Weather content: rendered by /index.js -->
+        <section id="content" aria-live="polite">
+            <div class="loading-card glass rise-in">
+                <div class="loading-dots"><span></span><span></span><span></span></div>
+                <p>Fetching the skies&hellip;</p>
+            </div>
+        </section>
+
+        <!-- Quick picks / saved places -->
+        <section class="places-card glass rise-in">
+            <h2 class="section-title">Your places</h2>
+            <div id="savedPicks" class="chip-row"></div>
+            <h2 class="section-title" style="margin-top:18px">Quick picks</h2>
+            <div id="quickPicks" class="chip-row"></div>
+        </section>
+    </main>
+
+    <footer class="foot">
+        Vanilla Weather &middot; A sample Pologyst application &middot;
+        <a href="/logout">Sign out</a>
+    </footer>
+
+    <script src="/index.js"></script>
+</body>
+
+</html>
