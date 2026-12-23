@@ -1,18 +1,19 @@
 package main
 
 import (
-	"crypto/md5"
-	"encoding/hex"
+	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"time"
+	"unicode/utf8"
 	"weatherapp.com/auth/authdb"
 
 	"github.com/dgrijalva/jwt-go"
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
-	_ "github.com/go-sql-driver/mysql"
+	"golang.org/x/crypto/bcrypt"
 )
 
 type Token struct {
@@ -24,6 +25,13 @@ type Token struct {
 // cfg is populated once at startup from env vars or *_FILE secret files.
 var cfg Config
 
+// db is a shared connection pool.
+var db *sql.DB
+
+// dummyHash is compared against when a user does not exist, so that both
+// failure cases take about the same time.
+var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("dummy-password"), bcrypt.DefaultCost)
+
 func main() {
 	var err error
 	cfg, err = loadConfig()
@@ -31,7 +39,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	db, err := authdb.Connect(cfg.DBUser, cfg.DBPassword, cfg.DBHost, cfg.DBPort)
+	db, err = authdb.Connect(cfg.DBUser, cfg.DBPassword, cfg.DBHost, cfg.DBPort, cfg.DBName)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -39,7 +47,9 @@ func main() {
 		log.Fatalf("cannot reach MySQL at %s:%s: %v", cfg.DBHost, cfg.DBPort, err)
 	}
 	// authdb.CreateDB(db, cfg.DBName) // database is created via MYSQL_DATABASE
-	authdb.CreateTables(db, cfg.DBName)
+	if err := authdb.CreateTables(db); err != nil {
+		log.Fatalf("cannot create tables: %v", err)
+	}
 
 	router := gin.Default()
 	corsConfig := cors.DefaultConfig()
@@ -61,66 +71,77 @@ type UserCreds struct {
 }
 
 func health(c *gin.Context) {
-	db, err := authdb.Connect(cfg.DBUser, cfg.DBPassword, cfg.DBHost, cfg.DBPort)
-	if err != nil {
-		fmt.Println(err.Error())
-	}
-	if db == nil {
+	if err := db.Ping(); err != nil {
+		log.Println("health check:", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not connect to the database"})
-	} else {
-		c.JSON(http.StatusOK, gin.H{"success": "The auth is running"})
+		return
 	}
+	c.JSON(http.StatusOK, gin.H{"success": "The auth is running"})
 }
 
 func loginUser(c *gin.Context) {
 	var uc UserCreds
-	err := c.BindJSON(&uc)
-	if err != nil {
-		fmt.Println("Received invalid JSON for user login")
+	if err := c.ShouldBindJSON(&uc); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Incorrect or invalid JSON"})
 		return
 	}
-	encPasswordb := md5.Sum([]byte(uc.Password))
-	encPassword := hex.EncodeToString(encPasswordb[:])
-	db, err := authdb.Connect(cfg.DBUser, cfg.DBPassword, cfg.DBHost, cfg.DBPort)
-	if err != nil {
-		fmt.Println(err.Error())
+
+	u, err := authdb.GetUserByName(db, uc.Username)
+	found := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		log.Println("login:", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
+		return
 	}
-	u, err := authdb.GetUserByName(uc.Username, db, cfg.DBName)
-	if err != nil {
-		fmt.Println(err)
+	hash := dummyHash
+	if found {
+		hash = []byte(u.Password)
 	}
-	if u != (authdb.User{}) && u.Password == encPassword {
-		token, err := GenerateJWT(u.Name)
-		if err != nil {
-			fmt.Println("Error while generating the token:", err.Error())
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not generate token"})
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"JWT": token})
-	} else {
+	if bcrypt.CompareHashAndPassword(hash, []byte(uc.Password)) != nil || !found {
 		c.JSON(http.StatusForbidden, gin.H{"error": "Bad credentials"})
+		return
 	}
+
+	token, err := GenerateJWT(u.Name)
+	if err != nil {
+		fmt.Println("Error while generating the token:", err.Error())
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not generate token"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"JWT": token})
 }
+
 func createUser(c *gin.Context) {
-	var u authdb.User
-	c.BindJSON(&u)
-	db, err := authdb.Connect(cfg.DBUser, cfg.DBPassword, cfg.DBHost, cfg.DBPort)
-	if err != nil {
-		fmt.Println(err.Error())
+	var uc UserCreds
+	if err := c.ShouldBindJSON(&uc); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Incorrect or invalid JSON"})
+		return
 	}
-	result, err := authdb.CreateUser(db, u, cfg.DBName)
+	// bcrypt only accepts up to 72 bytes.
+	if uc.Username == "" || utf8.RuneCountInString(uc.Username) > 50 || uc.Password == "" || len(uc.Password) > 72 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid username or password length"})
+		return
+	}
+
+	hash, err := bcrypt.GenerateFromPassword([]byte(uc.Password), bcrypt.DefaultCost)
 	if err != nil {
-		fmt.Println(err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Error while adding the user. Please check the logs"})
+		log.Println("hash password:", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
 		return
-	} else if !result {
+	}
+
+	err = authdb.CreateUser(db, uc.Username, string(hash))
+	switch {
+	case errors.Is(err, authdb.ErrUserExists):
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "User already exists"})
-		return
-	} else {
+	case err != nil:
+		log.Println("create user:", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Error while adding the user. Please check the logs"})
+	default:
 		c.JSON(http.StatusOK, gin.H{"success": "User added successfully"})
 	}
 }
+
 func GenerateJWT(userName string) (string, error) {
 	var mySigningKey = []byte(cfg.SecretKey)
 	token := jwt.New(jwt.SigningMethodHS256)

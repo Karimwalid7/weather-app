@@ -1,0 +1,383 @@
+diff --git a/UI/app.js b/UI/app.js
+index 9e41ed1..e9ebf4d 100644
+--- a/UI/app.js
++++ b/UI/app.js
+@@ -78,6 +78,17 @@ function authenticateToken(req, res, next) {
+   }
+   
+ 
++// Same check for API routes, but answer 401 instead of redirecting to a page
++function requireApiAuth(req, res, next) {
++    jwt.verify(req.cookies.token || '', secretKey, function (err, decoded) {
++      if (err) {
++        return res.status(401).json({ message: 'Authentication required' });
++      }
++      req.username = decoded;
++      next();
++    });
++}
++
+ // Rate limiting middleware
+ const limiter = rateLimit({
+     windowMs: 60 * 1000, // 1 minute
+@@ -115,7 +126,7 @@ app.post(
+ 
+         try {
+             const response = await axios.post(
+-                `http://${authHost}:${authPort}/users/${req.body.username}`,
++                `http://${authHost}:${authPort}/users/${encodeURIComponent(req.body.username)}`,
+                 {
+                     user_name: req.body.username,
+                     user_password: req.body.password,
+@@ -170,15 +181,15 @@ app.get('/logout', (req, res) => {
+ });
+ 
+ // Weather endpoint
+-app.get('/weather/:city', async (req, res) => {
++app.get('/weather/:city', requireApiAuth, async (req, res) => {
+     try {
+       const city = req.params.city;
+-      const response = await axios.get(`http://${process.env.WEATHER_HOST}:${process.env.WEATHER_PORT}/weather/${encodeURIComponent(city)}`);
++      const response = await axios.get(`http://${weatherHost}:${weatherPort}/weather/${encodeURIComponent(city)}`);
+       const weatherData = response.data;
+       res.setHeader('Content-Type', 'application/json'); // Set Content-Type header
+       res.send(weatherData); // Send the weather data as the response
+     } catch (error) {
+-      console.error(error);
++      console.error('weather request failed:', error.message);
+       res.status(500).send('Internal Server Error');
+     }
+   });
+diff --git a/UI/public/static/index.js b/UI/public/static/index.js
+index e401a4a..5801415 100644
+--- a/UI/public/static/index.js
++++ b/UI/public/static/index.js
+@@ -293,6 +293,7 @@
+     showLoading('Fetching the skies for <strong>' + esc(city) + '</strong>&hellip;');
+     fetch('/weather/' + encodeURIComponent(city))
+       .then(res => {
++        if (res.status === 401) window.location.href = '/login'; /* session expired */
+         if (!res.ok) throw new Error('HTTP ' + res.status);
+         return res.json();
+       })
+diff --git a/auth/authdb/authdb.go b/auth/authdb/authdb.go
+index 6318499..5a12934 100644
+--- a/auth/authdb/authdb.go
++++ b/auth/authdb/authdb.go
+@@ -1,77 +1,58 @@
+ package authdb
+ 
+ import (
+-	"crypto/md5"
+ 	"database/sql"
+-	"encoding/hex"
+-	"fmt"
++	"errors"
++	"net"
++
++	"github.com/go-sql-driver/mysql"
+ )
+ 
++var ErrUserExists = errors.New("user already exists")
++
+ type User struct {
+ 	ID       int    `json:"user_id"`
+ 	Name     string `json:"user_name"`
+ 	Password string `json:"user_password"`
+ }
+ 
+-func Connect(dbUser, dbPassword, dbHost, dbPort string) (*sql.DB, error) {
+-	db, err := sql.Open("mysql", fmt.Sprintf("%s:%s@tcp(%s:%s)/", dbUser, dbPassword, dbHost, dbPort))
+-	if err != nil {
+-		return nil, err
+-	}
+-	return db, nil
++// Connect returns a connection pool. Call it once and share the result.
++func Connect(dbUser, dbPassword, dbHost, dbPort, dbName string) (*sql.DB, error) {
++	cfg := mysql.NewConfig()
++	cfg.User = dbUser
++	cfg.Passwd = dbPassword
++	cfg.Net = "tcp"
++	cfg.Addr = net.JoinHostPort(dbHost, dbPort)
++	cfg.DBName = dbName
++	return sql.Open("mysql", cfg.FormatDSN())
+ }
+ 
+-func CreateDB(db *sql.DB, dbName string) {
+-	cmd, err := db.Query(fmt.Sprintf("CREATE DATABASE IF NOT EXISTS %s", dbName))
+-	if err != nil {
+-		fmt.Println(err.Error())
+-	}
+-	defer cmd.Close()
+-}
+-func CreateTables(db *sql.DB, dbName string) {
+-	cmd, err := db.Query(fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s.users (user_id int AUTO_INCREMENT,  user_name char(50) NOT NULL, user_password char(128), PRIMARY KEY(user_id));", dbName))
+-	if err != nil {
+-		fmt.Println(err.Error())
+-	}
+-	defer cmd.Close()
+-}
+-func InsertUser(db *sql.DB, user User, dbName string) error {
+-	password := md5.Sum([]byte(user.Password))
+-	cmd, err := db.Query(fmt.Sprintf("INSERT INTO %s.users (user_name,user_password) VALUES ('%s','%s');", dbName, user.Name, hex.EncodeToString(password[:])))
+-	if err != nil {
+-		return err
+-	}
+-	defer cmd.Close()
+-	return nil
++func CreateTables(db *sql.DB) error {
++	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS users (
++		user_id       INT AUTO_INCREMENT PRIMARY KEY,
++		user_name     VARCHAR(50) NOT NULL UNIQUE,
++		password_hash CHAR(60) NOT NULL
++	)`)
++	return err
+ }
+-func GetUserByName(user_name string, db *sql.DB, dbName string) (User, error) {
+-	var user User
+-	results, err := db.Query(fmt.Sprintf("SELECT * FROM %s.users where user_name = '%s'", dbName, user_name))
+-	if err != nil {
+-		return user, err
+-	}
+-	defer results.Close()
+-	for results.Next() {
+-		err = results.Scan(&user.ID, &user.Name, &user.Password)
+-		if err != nil {
+-			return user, err
+-		}
+-	}
+-	return user, nil
++
++// GetUserByName returns sql.ErrNoRows if there is no such user.
++func GetUserByName(db *sql.DB, name string) (User, error) {
++	var u User
++	err := db.QueryRow(
++		"SELECT user_id, user_name, password_hash FROM users WHERE user_name = ?", name,
++	).Scan(&u.ID, &u.Name, &u.Password)
++	return u, err
+ }
+-func CreateUser(db *sql.DB, u User, dbName string) (bool, error) {
+-	user, err := GetUserByName(u.Name, db, dbName)
+-	if err != nil {
+-		return false, err
+-	}
+-	if user != (User{}) {
+-		return false, nil
+-	} else {
+-		err := InsertUser(db, u, dbName)
+-		if err != nil {
+-			return false, err
+-		} else {
+-			return true, nil
+-		}
+-	}
++
++// CreateUser stores a user. passwordHash must already be a bcrypt hash.
++func CreateUser(db *sql.DB, name, passwordHash string) error {
++	_, err := db.Exec(
++		"INSERT INTO users (user_name, password_hash) VALUES (?, ?)", name, passwordHash,
++	)
++	var mysqlErr *mysql.MySQLError
++	if errors.As(err, &mysqlErr) && mysqlErr.Number == 1062 { // duplicate key
++		return ErrUserExists
++	}
++	return err
+ }
+diff --git a/auth/go.mod b/auth/go.mod
+index 97343b6..681da18 100644
+--- a/auth/go.mod
++++ b/auth/go.mod
+@@ -9,6 +9,7 @@ require (
+ 	github.com/gin-contrib/cors v1.4.0
+ 	github.com/gin-gonic/gin v1.9.0
+ 	github.com/go-sql-driver/mysql v1.7.1
++	golang.org/x/crypto v0.9.0
+ )
+ 
+ require (
+@@ -29,7 +30,6 @@ require (
+ 	github.com/twitchyliquid64/golang-asm v0.15.1 // indirect
+ 	github.com/ugorji/go/codec v1.2.11 // indirect
+ 	golang.org/x/arch v0.3.0 // indirect
+-	golang.org/x/crypto v0.9.0 // indirect
+ 	golang.org/x/net v0.10.0 // indirect
+ 	golang.org/x/sys v0.8.0 // indirect
+ 	golang.org/x/text v0.9.0 // indirect
+diff --git a/auth/main/main.go b/auth/main/main.go
+index 56c71f4..5c31fc7 100644
+--- a/auth/main/main.go
++++ b/auth/main/main.go
+@@ -1,18 +1,19 @@
+ package main
+ 
+ import (
+-	"crypto/md5"
+-	"encoding/hex"
++	"database/sql"
++	"errors"
+ 	"fmt"
+ 	"log"
+ 	"net/http"
+ 	"time"
++	"unicode/utf8"
+ 	"weatherapp.com/auth/authdb"
+ 
+ 	"github.com/dgrijalva/jwt-go"
+ 	"github.com/gin-contrib/cors"
+ 	"github.com/gin-gonic/gin"
+-	_ "github.com/go-sql-driver/mysql"
++	"golang.org/x/crypto/bcrypt"
+ )
+ 
+ type Token struct {
+@@ -24,6 +25,13 @@ type Token struct {
+ // cfg is populated once at startup from env vars or *_FILE secret files.
+ var cfg Config
+ 
++// db is a shared connection pool.
++var db *sql.DB
++
++// dummyHash is compared against when a user does not exist, so that both
++// failure cases take about the same time.
++var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("dummy-password"), bcrypt.DefaultCost)
++
+ func main() {
+ 	var err error
+ 	cfg, err = loadConfig()
+@@ -31,7 +39,7 @@ func main() {
+ 		log.Fatal(err)
+ 	}
+ 
+-	db, err := authdb.Connect(cfg.DBUser, cfg.DBPassword, cfg.DBHost, cfg.DBPort)
++	db, err = authdb.Connect(cfg.DBUser, cfg.DBPassword, cfg.DBHost, cfg.DBPort, cfg.DBName)
+ 	if err != nil {
+ 		log.Fatal(err)
+ 	}
+@@ -39,7 +47,9 @@ func main() {
+ 		log.Fatalf("cannot reach MySQL at %s:%s: %v", cfg.DBHost, cfg.DBPort, err)
+ 	}
+ 	// authdb.CreateDB(db, cfg.DBName) // database is created via MYSQL_DATABASE
+-	authdb.CreateTables(db, cfg.DBName)
++	if err := authdb.CreateTables(db); err != nil {
++		log.Fatalf("cannot create tables: %v", err)
++	}
+ 
+ 	router := gin.Default()
+ 	corsConfig := cors.DefaultConfig()
+@@ -61,66 +71,77 @@ type UserCreds struct {
+ }
+ 
+ func health(c *gin.Context) {
+-	db, err := authdb.Connect(cfg.DBUser, cfg.DBPassword, cfg.DBHost, cfg.DBPort)
+-	if err != nil {
+-		fmt.Println(err.Error())
+-	}
+-	if db == nil {
++	if err := db.Ping(); err != nil {
++		log.Println("health check:", err)
+ 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not connect to the database"})
+-	} else {
+-		c.JSON(http.StatusOK, gin.H{"success": "The auth is running"})
++		return
+ 	}
++	c.JSON(http.StatusOK, gin.H{"success": "The auth is running"})
+ }
+ 
+ func loginUser(c *gin.Context) {
+ 	var uc UserCreds
+-	err := c.BindJSON(&uc)
+-	if err != nil {
+-		fmt.Println("Received invalid JSON for user login")
++	if err := c.ShouldBindJSON(&uc); err != nil {
+ 		c.JSON(http.StatusBadRequest, gin.H{"error": "Incorrect or invalid JSON"})
+ 		return
+ 	}
+-	encPasswordb := md5.Sum([]byte(uc.Password))
+-	encPassword := hex.EncodeToString(encPasswordb[:])
+-	db, err := authdb.Connect(cfg.DBUser, cfg.DBPassword, cfg.DBHost, cfg.DBPort)
+-	if err != nil {
+-		fmt.Println(err.Error())
++
++	u, err := authdb.GetUserByName(db, uc.Username)
++	found := err == nil
++	if err != nil && !errors.Is(err, sql.ErrNoRows) {
++		log.Println("login:", err)
++		c.JSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
++		return
+ 	}
+-	u, err := authdb.GetUserByName(uc.Username, db, cfg.DBName)
+-	if err != nil {
+-		fmt.Println(err)
+-	}
+-	if u != (authdb.User{}) && u.Password == encPassword {
+-		token, err := GenerateJWT(u.Name)
+-		if err != nil {
+-			fmt.Println("Error while generating the token:", err.Error())
+-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not generate token"})
+-			return
+-		}
+-		c.JSON(http.StatusOK, gin.H{"JWT": token})
+-	} else {
++	hash := dummyHash
++	if found {
++		hash = []byte(u.Password)
++	}
++	if bcrypt.CompareHashAndPassword(hash, []byte(uc.Password)) != nil || !found {
+ 		c.JSON(http.StatusForbidden, gin.H{"error": "Bad credentials"})
++		return
++	}
++
++	token, err := GenerateJWT(u.Name)
++	if err != nil {
++		fmt.Println("Error while generating the token:", err.Error())
++		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not generate token"})
++		return
+ 	}
++	c.JSON(http.StatusOK, gin.H{"JWT": token})
+ }
++
+ func createUser(c *gin.Context) {
+-	var u authdb.User
+-	c.BindJSON(&u)
+-	db, err := authdb.Connect(cfg.DBUser, cfg.DBPassword, cfg.DBHost, cfg.DBPort)
+-	if err != nil {
+-		fmt.Println(err.Error())
++	var uc UserCreds
++	if err := c.ShouldBindJSON(&uc); err != nil {
++		c.JSON(http.StatusBadRequest, gin.H{"error": "Incorrect or invalid JSON"})
++		return
++	}
++	// bcrypt only accepts up to 72 bytes.
++	if uc.Username == "" || utf8.RuneCountInString(uc.Username) > 50 || uc.Password == "" || len(uc.Password) > 72 {
++		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid username or password length"})
++		return
+ 	}
+-	result, err := authdb.CreateUser(db, u, cfg.DBName)
++
++	hash, err := bcrypt.GenerateFromPassword([]byte(uc.Password), bcrypt.DefaultCost)
+ 	if err != nil {
+-		fmt.Println(err)
+-		c.JSON(http.StatusInternalServerError, gin.H{"error": "Error while adding the user. Please check the logs"})
++		log.Println("hash password:", err)
++		c.JSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
+ 		return
+-	} else if !result {
++	}
++
++	err = authdb.CreateUser(db, uc.Username, string(hash))
++	switch {
++	case errors.Is(err, authdb.ErrUserExists):
+ 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "User already exists"})
+-		return
+-	} else {
++	case err != nil:
++		log.Println("create user:", err)
++		c.JSON(http.StatusInternalServerError, gin.H{"error": "Error while adding the user. Please check the logs"})
++	default:
+ 		c.JSON(http.StatusOK, gin.H{"success": "User added successfully"})
+ 	}
+ }
++
+ func GenerateJWT(userName string) (string, error) {
+ 	var mySigningKey = []byte(cfg.SecretKey)
+ 	token := jwt.New(jwt.SigningMethodHS256)

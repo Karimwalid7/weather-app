@@ -1,11 +1,14 @@
 package authdb
 
 import (
-	"crypto/md5"
 	"database/sql"
-	"encoding/hex"
-	"fmt"
+	"errors"
+	"net"
+
+	"github.com/go-sql-driver/mysql"
 )
+
+var ErrUserExists = errors.New("user already exists")
 
 type User struct {
 	ID       int    `json:"user_id"`
@@ -13,65 +16,43 @@ type User struct {
 	Password string `json:"user_password"`
 }
 
-func Connect(dbUser, dbPassword, dbHost, dbPort string) (*sql.DB, error) {
-	db, err := sql.Open("mysql", fmt.Sprintf("%s:%s@tcp(%s:%s)/", dbUser, dbPassword, dbHost, dbPort))
-	if err != nil {
-		return nil, err
-	}
-	return db, nil
+// Connect returns a connection pool. Call it once and share the result.
+func Connect(dbUser, dbPassword, dbHost, dbPort, dbName string) (*sql.DB, error) {
+	cfg := mysql.NewConfig()
+	cfg.User = dbUser
+	cfg.Passwd = dbPassword
+	cfg.Net = "tcp"
+	cfg.Addr = net.JoinHostPort(dbHost, dbPort)
+	cfg.DBName = dbName
+	return sql.Open("mysql", cfg.FormatDSN())
 }
 
-func CreateDB(db *sql.DB, dbName string) {
-	cmd, err := db.Query(fmt.Sprintf("CREATE DATABASE IF NOT EXISTS %s", dbName))
-	if err != nil {
-		fmt.Println(err.Error())
-	}
-	defer cmd.Close()
+func CreateTables(db *sql.DB) error {
+	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS users (
+		user_id       INT AUTO_INCREMENT PRIMARY KEY,
+		user_name     VARCHAR(50) NOT NULL UNIQUE,
+		password_hash CHAR(60) NOT NULL
+	)`)
+	return err
 }
-func CreateTables(db *sql.DB, dbName string) {
-	cmd, err := db.Query(fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s.users (user_id int AUTO_INCREMENT,  user_name char(50) NOT NULL, user_password char(128), PRIMARY KEY(user_id));", dbName))
-	if err != nil {
-		fmt.Println(err.Error())
-	}
-	defer cmd.Close()
+
+// GetUserByName returns sql.ErrNoRows if there is no such user.
+func GetUserByName(db *sql.DB, name string) (User, error) {
+	var u User
+	err := db.QueryRow(
+		"SELECT user_id, user_name, password_hash FROM users WHERE user_name = ?", name,
+	).Scan(&u.ID, &u.Name, &u.Password)
+	return u, err
 }
-func InsertUser(db *sql.DB, user User, dbName string) error {
-	password := md5.Sum([]byte(user.Password))
-	cmd, err := db.Query(fmt.Sprintf("INSERT INTO %s.users (user_name,user_password) VALUES ('%s','%s');", dbName, user.Name, hex.EncodeToString(password[:])))
-	if err != nil {
-		return err
+
+// CreateUser stores a user. passwordHash must already be a bcrypt hash.
+func CreateUser(db *sql.DB, name, passwordHash string) error {
+	_, err := db.Exec(
+		"INSERT INTO users (user_name, password_hash) VALUES (?, ?)", name, passwordHash,
+	)
+	var mysqlErr *mysql.MySQLError
+	if errors.As(err, &mysqlErr) && mysqlErr.Number == 1062 { // duplicate key
+		return ErrUserExists
 	}
-	defer cmd.Close()
-	return nil
-}
-func GetUserByName(user_name string, db *sql.DB, dbName string) (User, error) {
-	var user User
-	results, err := db.Query(fmt.Sprintf("SELECT * FROM %s.users where user_name = '%s'", dbName, user_name))
-	if err != nil {
-		return user, err
-	}
-	defer results.Close()
-	for results.Next() {
-		err = results.Scan(&user.ID, &user.Name, &user.Password)
-		if err != nil {
-			return user, err
-		}
-	}
-	return user, nil
-}
-func CreateUser(db *sql.DB, u User, dbName string) (bool, error) {
-	user, err := GetUserByName(u.Name, db, dbName)
-	if err != nil {
-		return false, err
-	}
-	if user != (User{}) {
-		return false, nil
-	} else {
-		err := InsertUser(db, u, dbName)
-		if err != nil {
-			return false, err
-		} else {
-			return true, nil
-		}
-	}
+	return err
 }

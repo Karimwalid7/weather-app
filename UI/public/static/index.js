@@ -293,6 +293,7 @@
     showLoading('Fetching the skies for <strong>' + esc(city) + '</strong>&hellip;');
     fetch('/weather/' + encodeURIComponent(city))
       .then(res => {
+        if (res.status === 401) window.location.href = '/login'; /* session expired */
         if (!res.ok) throw new Error('HTTP ' + res.status);
         return res.json();
       })

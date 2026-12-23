@@ -78,6 +78,17 @@ function authenticateToken(req, res, next) {
   }
   
 
+// Same check for API routes, but answer 401 instead of redirecting to a page
+function requireApiAuth(req, res, next) {
+    jwt.verify(req.cookies.token || '', secretKey, function (err, decoded) {
+      if (err) {
+        return res.status(401).json({ message: 'Authentication required' });
+      }
+      req.username = decoded;
+      next();
+    });
+}
+
 // Rate limiting middleware
 const limiter = rateLimit({
     windowMs: 60 * 1000, // 1 minute
@@ -115,7 +126,7 @@ app.post(
 
         try {
             const response = await axios.post(
-                `http://${authHost}:${authPort}/users/${req.body.username}`,
+                `http://${authHost}:${authPort}/users/${encodeURIComponent(req.body.username)}`,
                 {
                     user_name: req.body.username,
                     user_password: req.body.password,
@@ -170,15 +181,15 @@ app.get('/logout', (req, res) => {
 });
 
 // Weather endpoint
-app.get('/weather/:city', async (req, res) => {
+app.get('/weather/:city', requireApiAuth, async (req, res) => {
     try {
       const city = req.params.city;
-      const response = await axios.get(`http://${process.env.WEATHER_HOST}:${process.env.WEATHER_PORT}/weather/${encodeURIComponent(city)}`);
+      const response = await axios.get(`http://${weatherHost}:${weatherPort}/weather/${encodeURIComponent(city)}`);
       const weatherData = response.data;
       res.setHeader('Content-Type', 'application/json'); // Set Content-Type header
       res.send(weatherData); // Send the weather data as the response
     } catch (error) {
-      console.error(error);
+      console.error('weather request failed:', error.message);
       res.status(500).send('Internal Server Error');
     }
   });
