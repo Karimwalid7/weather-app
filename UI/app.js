@@ -202,7 +202,11 @@ app.use((err, req, res, next) => {
 });
 
 // Start the server
-app.listen(port, () => {
-    console.log(`Weather app listening at http://localhost:${port}`);
-});
+if (require.main === module) {
+    app.listen(port, () => {
+        console.log(`Weather app listening at http://localhost:${port}`);
+    });
+}
+
+module.exports = app;
 

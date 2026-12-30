@@ -4,13 +4,14 @@
   "description": "",
   "main": "app.js",
   "scripts": {
-    "start": "node app.js"
+    "start": "node app.js",
+    "test": "node --test"
   },
   "repository": {
     "type": "git",
-    "url": "\"https://github.com/abohmeed/weatherapp/UI\""
+    "url": "\"https://github.com/karimwalid7/weather-app/UI\""
   },
-  "author": "Ahmed Elfakharany",
+  "author": "Karim Walid",
   "license": "ISC",
   "dependencies": {
     "axios": "^0.24.0",

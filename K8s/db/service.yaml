@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Service 
+metadata:
+  name: mysql
+  labels:
+    weatherapp: mysql 
+spec: 
+  ports:
+    - port: 3306
+  clusterIp: None 
+  selector:
+    app: mysql
+

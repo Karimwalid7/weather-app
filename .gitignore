@@ -4,3 +4,4 @@ docker-secrets
 *.key
 *.crt
 cloud-provider-kind.log
+UI/requests.log

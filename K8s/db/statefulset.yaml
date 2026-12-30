@@ -1,0 +1,49 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mysql 
+spec:
+  serviceName: "mysql"
+  replicas: 1
+  selector:
+    matchLabels:
+      weatherapp: mysql
+  template:
+    metadata:
+      labels:
+        weatherapp: mysql 
+    spec:
+      containers:
+      - name: mysql
+        image: mysql 
+        ports:
+        - containerPort: 3306
+        env:
+        - name: MYSQL_ROOT_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: MYSQL_ROOT_PASSWORD
+              key: root-password 
+        volumeMounts:
+          - name: mysql-persistent-storage
+            mountPath: /var/lib/mysql
+        readinessProbe:
+          exec:
+            command: ["sh", "-c", "mysqladmin ping -uroot -p\"$MYSQL_ROOT_PASSWORD\""]
+          periodSeconds: 5
+  volumeClaimTemplates:
+  - metadata:
+      name: persistent-data 
+    spec:
+      accessModes: ["ReadWriteOnce"]
+      storageClassName: "standard"
+      resources:
+        requests:
+          storage: 5Gi
+
+
+        
+
+
+
+
