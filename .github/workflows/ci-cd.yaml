@@ -103,7 +103,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
       - name: Scan images with Trivy 
-        uses: aquasecurity/trivy-action@v0.36.0 
+        uses: aquasecurity/trivy-action@v0.77.0 
         with: 
           image-ref: scan:${{ matrix.name }}
           severity: CRITICAL,HIGH 
