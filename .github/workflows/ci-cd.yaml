@@ -86,10 +86,10 @@ jobs:
         uses: docker/metadata-action@v6            #automatically generating Docker tags, labels, and annotations based on GitHub event context 
         id: meta 
         with:
-          images: ${{secrets.DOCKERHUB_USERNAME}}/weater-app-${{matrix.name}} 
+          images: ${{ secrets.DOCKERHUB_USERNAME }}/weater-app-${{ matrix.name }} 
           tags: |
             type=sha,format=short
-            type=raw,format=latest 
+            type=raw,value=latest 
 
       - name: build image locally for scanning 
         uses: docker/build-push-action@v7 
