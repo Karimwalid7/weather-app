@@ -68,7 +68,7 @@ jobs:
     strategy:
       fail-fast: false        # don't cancel queued jobs if any matrix fails
       matrix:
-        includes:
+        include:
          - { name: ui, dir: UI}
          - { name: auth , dir: auth}
          - { name: weather, dir: weather}
